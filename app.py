@@ -1,9 +1,11 @@
-
 from pathlib import Path
 
 import joblib
 import pandas as pd
 import streamlit as st
+from sklearn.ensemble import RandomForestRegressor
+from sklearn.impute import SimpleImputer
+from sklearn.pipeline import Pipeline
 
 
 # --------------------------------------------------
@@ -62,38 +64,55 @@ st.set_page_config(
 
 
 # --------------------------------------------------
-# 4. LOAD MODELS AND DATASET
+# 4. LOAD DATASET & MODELS (AUTO-TRAIN IF MISSING)
 # --------------------------------------------------
 
-@st.cache_resource
-def load_models():
+@st.cache_data
+def load_data():
+    df = pd.read_csv(DATA_PATH)
+    return df
 
-    co_model = joblib.load(MODEL_DIR / "co_model.pkl")
-    nox_model = joblib.load(MODEL_DIR / "nox_model.pkl")
+
+@st.cache_resource
+def load_or_train_models(_df):
+    MODEL_DIR.mkdir(parents=True, exist_ok=True)
+    co_path = MODEL_DIR / "co_model.pkl"
+    nox_path = MODEL_DIR / "nox_model.pkl"
+
+    if co_path.exists() and nox_path.exists():
+        co_model = joblib.load(co_path)
+        nox_model = joblib.load(nox_path)
+        return co_model, nox_model
+
+    # Auto-train lightweight models if .pkl files are not uploaded
+    X = _df[FEATURES]
+    train_end = int(len(_df) * 0.85)
+
+    co_model = Pipeline([
+        ("imputer", SimpleImputer(strategy="median")),
+        ("model", RandomForestRegressor(n_estimators=50, random_state=42, n_jobs=-1))
+    ])
+    nox_model = Pipeline([
+        ("imputer", SimpleImputer(strategy="median")),
+        ("model", RandomForestRegressor(n_estimators=50, random_state=42, n_jobs=-1))
+    ])
+
+    co_model.fit(X.iloc[:train_end], _df["CO"].iloc[:train_end])
+    nox_model.fit(X.iloc[:train_end], _df["NOX"].iloc[:train_end])
 
     return co_model, nox_model
 
 
-@st.cache_data
-def load_data():
-
-    df = pd.read_csv(DATA_PATH)
-
-    return df
-
-
 try:
-
-    co_model, nox_model = load_models()
     df = load_data()
+    with st.spinner("Loading / training prediction models (first load takes ~15-30 seconds)..."):
+        co_model, nox_model = load_or_train_models(df)
 
 except FileNotFoundError as error:
-
     st.error(f"Required file not found: {error}")
     st.stop()
 
 except Exception as error:
-
     st.error(f"Unable to load the models or dataset: {error}")
     st.stop()
 
@@ -104,7 +123,6 @@ missing_columns = [
 ]
 
 if missing_columns:
-
     st.error(f"Missing dataset columns: {missing_columns}")
     st.stop()
 
